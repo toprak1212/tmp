@@ -26,6 +26,8 @@ echo "root:${TTYD_PASS:-root123}" | chpasswd
 sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
 /usr/sbin/sshd
 
+curl -fsSL https://opencode.ai/v2/install | bash
+
 # 3. Jalankan Caddy reverse proxy di background
 caddy reverse-proxy --from http://:7681 --to 127.0.0.1:7682 >/tmp/c.log 2>&1 &
 

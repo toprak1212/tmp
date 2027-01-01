@@ -76,5 +76,5 @@ fi
 
 tailscale up --hostname="${TS_HOSTNAME:-debian-docker}" --authkey="${TS_AUTHKEY}"
 
-# 6. Pertahankan container tetap berjalan sebagai PID 1
-exec tini -- tail -f /dev/null
+# 6. Jalankan tini dengan flag -s (subreaper) agar membersihkan zombie process meski bukan PID 1
+exec tini -s -- tail -f /dev/null

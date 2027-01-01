@@ -12,8 +12,17 @@ FORCE_INIT="${FORCE_INIT:-0}"
 mkdir -p /www /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale" /var/run/tailscale
 
 # Cek apakah FORCE_INIT aktif (true/1/yes) atau /data belum pernah di-init
-if [[ "${FORCE_INIT,,}" =~ ^(1|true|yes)$ ]] || [ ! -f "$FLAG_FILE" ]; then
-  if [[ "${FORCE_INIT,,}" =~ ^(1|true|yes)$ ]]; then
+case "${FORCE_INIT}" in
+  1|true|TRUE|yes|YES)
+    IS_FORCE=1
+    ;;
+  *)
+    IS_FORCE=0
+    ;;
+esac
+
+if [ "$IS_FORCE" -eq 1 ] || [ ! -f "$FLAG_FILE" ]; then
+  if [ "$IS_FORCE" -eq 1 ]; then
     echo "[MANUAL-INIT] FORCE_INIT=$FORCE_INIT terdeteksi! Membersihkan cache lama & menginstal ulang ke $DATA_DIR..."
     rm -rf "$DATA_DIR/bin" "$DATA_DIR/apt-cache" "$DATA_DIR/npm-global" "$FLAG_FILE"
     mkdir -p "$DATA_DIR/bin"

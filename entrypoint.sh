@@ -4,13 +4,15 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export DEBCONF_FRONTEND=noninteractive
 
-# 1. Update & install paket yang dibutuhkan (tambahkan tar & unzip untuk installer OpenCode)
+# 1. Update & install paket yang dibutuhkan (termasuk nodejs, npm, tar, unzip)
 apt-get update
 apt-get install -y --no-install-recommends \
   curl \
   wget \
   tar \
   unzip \
+  nodejs \
+  npm \
   ca-certificates \
   iproute2 \
   iputils-ping \
@@ -20,8 +22,6 @@ apt-get install -y --no-install-recommends \
   vim-tiny \
   openssh-server \
   tini \
-  nodejs \
-  npm \
   caddy
 
 # 2. Konfigurasi & jalankan SSH server
@@ -31,7 +31,7 @@ sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
 sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
 /usr/sbin/sshd
 
-# 3. Install OpenCode v2 & pastikan tersedia di PATH global (/usr/local/bin)
+# 3. Install OpenCode v2 & buat symlink ke /usr/local/bin
 curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 ln -sf /root/.opencode/bin/opencode /usr/local/bin/opencode
 ln -sf /root/.opencode/bin/opencode2 /usr/local/bin/opencode2

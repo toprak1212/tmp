@@ -24,14 +24,14 @@ apt-get install -y --no-install-recommends \
   tini \
   caddy
 
-# 2. Install Node.js 22 LTS & npm terbaru
-curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+# 2. Install Node.js 26 LTS & npm terbaru
+curl -fsSL https://deb.nodesource.com/setup_26.x | bash -
 apt-get install -y --no-install-recommends nodejs
 
-# 3. Buat folder /www dengan index.html default ("ok") & jalankan dengan npx serve di port 3000
+# 3. Buat folder /www dengan index.html default ("ok") & jalankan dengan npx serve di port 4567
 mkdir -p /www
 echo "ok" > /www/index.html
-npx -y serve -l 3000 /www >/tmp/www.log 2>&1 &
+npx -y serve -l 4567 /www >/tmp/www.log 2>&1 &
 
 # 4. Konfigurasi & jalankan SSH server
 mkdir -p /run/sshd
@@ -45,7 +45,7 @@ curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 ln -sf /root/.opencode/bin/opencode /usr/local/bin/opencode
 ln -sf /root/.opencode/bin/opencode2 /usr/local/bin/opencode2
 
-# 6. Konfigurasi & jalankan Caddy reverse proxy (7681 -> 127.0.0.1:3000)
+# 6. Konfigurasi & jalankan Caddy reverse proxy (7681 -> 127.0.0.1:4567)
 mkdir -p /etc/caddy
 cat << 'EOF' > /etc/caddy/Caddyfile
 {
@@ -63,7 +63,7 @@ cat << 'EOF' > /etc/caddy/Caddyfile
         }
         format console
     }
-    reverse_proxy 127.0.0.1:3000 {
+    reverse_proxy 127.0.0.1:4567 {
         header_up X-Real-IP {client_ip}
         header_up X-Forwarded-For {client_ip}
     }

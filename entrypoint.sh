@@ -8,10 +8,12 @@ export TERM=xterm
 export TINI_SUBREAPER=1
 
 DATA_DIR="/data/runtime"
+APP_DIR="/data/app"
+WWW_DIR="/data/www"
 FLAG_FILE="$DATA_DIR/.initialized"
 FORCE_INIT="${FORCE_INIT:-0}"
 
-mkdir -p /www /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale" /var/run/tailscale
+mkdir -p /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale" "$APP_DIR" "$WWW_DIR" /var/run/tailscale
 
 case "${FORCE_INIT}" in
   1|true|TRUE|yes|YES)
@@ -22,112 +24,90 @@ case "${FORCE_INIT}" in
     ;;
 esac
 
+# Bersihkan sisa cache besar lama dari /data jika masih ada
+rm -rf "$DATA_DIR/apt-cache" "$DATA_DIR/npm-global" "$DATA_DIR/node" 2>/dev/null || true
+
+# 1. Install paket sistem + nodejs & npm langsung di rootfs container (hemat ruang /data)
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends \
+  libterm-readline-gnu-perl \
+  sudo \
+  curl \
+  wget \
+  tar \
+  gzip \
+  unzip \
+  ca-certificates \
+  iproute2 \
+  iputils-ping \
+  net-tools \
+  dnsutils \
+  procps \
+  vim-tiny \
+  openssh-server \
+  tini \
+  nodejs \
+  npm
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+
 if [ "$IS_FORCE" -eq 1 ] || [ ! -f "$FLAG_FILE" ]; then
   if [ "$IS_FORCE" -eq 1 ]; then
-    echo "[MANUAL-INIT] FORCE_INIT=$FORCE_INIT terdeteksi! Membersihkan cache lama & menginstal ulang ke $DATA_DIR..."
-    rm -rf "$DATA_DIR/bin" "$DATA_DIR/apt-cache" "$DATA_DIR/npm-global" "$DATA_DIR/node" "$FLAG_FILE"
+    echo "[MANUAL-INIT] FORCE_INIT=$FORCE_INIT terdeteksi! Membersihkan binary lama & mengunduh ulang ke $DATA_DIR..."
+    rm -rf "$DATA_DIR/bin" "$FLAG_FILE"
     mkdir -p "$DATA_DIR/bin"
   else
-    echo "[INIT] Boot pertama: menginstal paket & menyimpan cache ke $DATA_DIR..."
+    echo "[INIT] Boot pertama: menyimpan binary ringan ke $DATA_DIR..."
   fi
 
-  # Nonaktifkan sementara auto-clean apt bawaan Docker agar file .deb tersimpan di cache
-  mv /etc/apt/apt.conf.d/docker-clean /tmp/docker-clean.bak 2>/dev/null || true
-
-  # 1. Install paket dasar (termasuk libterm-readline-gnu-perl agar debconf tidak error)
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends \
-    libterm-readline-gnu-perl \
-    sudo \
-    curl \
-    wget \
-    tar \
-    xz-utils \
-    unzip \
-    ca-certificates \
-    iproute2 \
-    iputils-ping \
-    net-tools \
-    dnsutils \
-    procps \
-    vim-tiny \
-    openssh-server \
-    tini
-
-  # Simpan seluruh arsip .deb ke /data/runtime/apt-cache lalu kembalikan docker-clean
-  mkdir -p "$DATA_DIR/apt-cache"
-  cp -a /var/cache/apt/archives/*.deb "$DATA_DIR/apt-cache/" 2>/dev/null || true
-  mv /tmp/docker-clean.bak /etc/apt/apt.conf.d/docker-clean 2>/dev/null || true
-  apt-get clean
-
-  # 2. Download & simpan binary resmi Node.js 26 LTS (termasuk npm & npx) ke /data/runtime/node
   ARCH=$(uname -m)
-  [ "$ARCH" = "x86_64" ] && N_ARCH="x64" || N_ARCH="arm64"
-  NODE_VER=$(curl -fsSL https://nodejs.org/dist/index.tab | awk '$1 ~ /^v26\./ {print $1; exit}')
-  [ -z "$NODE_VER" ] && NODE_VER="v26.0.0"
-  curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-${N_ARCH}.tar.xz" -o /tmp/node.tar.xz
-  rm -rf "$DATA_DIR/node" && mkdir -p "$DATA_DIR/node"
-  tar -xJf /tmp/node.tar.xz -C "$DATA_DIR/node" --strip-components=1
-  rm -f /tmp/node.tar.xz
 
-  export PATH="$DATA_DIR/node/bin:$PATH"
-  npm install -g serve
-
-  # 3. Download binary statis Caddy & simpan ke /data
+  # 2. Download binary statis Caddy & simpan ke /data
   [ "$ARCH" = "x86_64" ] && C_ARCH="amd64" || C_ARCH="arm64"
   curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${C_ARCH}" -o "$DATA_DIR/bin/caddy"
   chmod 755 "$DATA_DIR/bin/caddy"
 
-  # 4. Install OpenCode v2 & simpan binary ke /data
+  # 3. Install OpenCode v2 & simpan binary ke /data
   curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
   cp /root/.opencode/bin/opencode "$DATA_DIR/bin/opencode"
   cp /root/.opencode/bin/opencode2 "$DATA_DIR/bin/opencode2"
   chmod 755 "$DATA_DIR/bin/opencode" "$DATA_DIR/bin/opencode2"
+  rm -rf /root/.opencode
 
-  # 5. Install Tailscale & simpan binary-nya ke /data
+  # 4. Install Tailscale & simpan binary-nya ke /data
   curl -fsSL https://tailscale.com/install.sh | sh
   cp /usr/bin/tailscale "$DATA_DIR/bin/tailscale"
   cp /usr/sbin/tailscaled "$DATA_DIR/bin/tailscaled"
   chmod 755 "$DATA_DIR/bin/tailscale" "$DATA_DIR/bin/tailscaled"
 
-  # Buat halaman default /data/www jika belum ada
-  if [ ! -d "/data/www" ]; then
-    mkdir -p /data/www
-    echo "ok" > /data/www/index.html
-  fi
-
   touch "$FLAG_FILE"
-  echo "[INIT] Selesai! Seluruh cache (termasuk Node.js $NODE_VER & .deb) tersimpan di $DATA_DIR."
+  echo "[INIT] Selesai! Binary ringan tersimpan di $DATA_DIR."
 else
-  echo "[FAST-BOOT] Cache ditemukan di $DATA_DIR! Memuat layanan secara instan..."
-
-  # Install ulang paket .deb lokal secara offline
-  if ls "$DATA_DIR/apt-cache/"*.deb >/dev/null 2>&1; then
-    dpkg -i --force-confdef --force-confold "$DATA_DIR/apt-cache/"*.deb >/tmp/dpkg-fast.log 2>&1 || true
-  fi
-
-  # Fallback jika openssh-server atau sudo belum terpasang
-  if ! command -v sshd >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1 || [ ! -f /etc/ssh/sshd_config ]; then
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends libterm-readline-gnu-perl sudo openssh-server tini curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
-  fi
+  echo "[FAST-BOOT] Cache ditemukan di $DATA_DIR! Memuat binary secara instan..."
 fi
 
-# Link seluruh binary & Node.js 26 (node, npm, npx, serve) dari /data/runtime ke /usr/local/bin
-ln -sf "$DATA_DIR/node/bin/"* /usr/local/bin/ 2>/dev/null || true
+# Pastikan izin baca & eksekusi global untuk seluruh binary di /data/runtime/bin
+chmod -R a+rX "$DATA_DIR/bin" 2>/dev/null || true
+
+# Link seluruh binary dari /data/runtime/bin ke /usr/local/bin
 ln -sf "$DATA_DIR/bin/caddy" /usr/local/bin/caddy
 ln -sf "$DATA_DIR/bin/opencode" /usr/local/bin/opencode
 ln -sf "$DATA_DIR/bin/opencode2" /usr/local/bin/opencode2
 ln -sf "$DATA_DIR/bin/tailscale" /usr/local/bin/tailscale
 ln -sf "$DATA_DIR/bin/tailscaled" /usr/local/bin/tailscaled
 
+# Pastikan PATH global mencakup /data/runtime/bin dan /usr/local/bin untuk semua user
+cat << 'EOF' > /etc/profile.d/custom-path.sh
+export PATH="/data/runtime/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+EOF
+chmod 644 /etc/profile.d/custom-path.sh
+
 # Buat helper command reboot untuk merestart container dari terminal
 printf '#!/bin/sh\nkill 1 2>/dev/null || pkill -f "tail -f /dev/null"\n' > /usr/local/bin/reboot
 chmod 755 /usr/local/bin/reboot
 
-# Pastikan folder /data/www selalu tersedia
-mkdir -p /data/www
-[ ! -f /data/www/index.html ] && echo "ok" > /data/www/index.html
+# Pastikan halaman fallback /data/www/index.html tersedia
+[ ! -f "$WWW_DIR/index.html" ] && echo "ok" > "$WWW_DIR/index.html"
 
 # Konfigurasi user rx dengan HOME di /data & kepemilikan penuh atas /data
 USER_PASS="${TTYD_PASS:-${ROOT_PASSWORD:-root123}}"
@@ -139,19 +119,33 @@ fi
 echo "rx:${USER_PASS}" | chpasswd
 echo "root:${ROOT_PASSWORD:-${TTYD_PASS:-root123}}" | chpasswd
 
-# Salin skeleton .bashrc/.profile ke /data jika belum ada & ubah kepemilikan seluruh /data ke rx:rx
+# Salin skeleton .bashrc/.profile ke /data & tambahkan PATH ke .bashrc
 cp -n /etc/skel/.bashrc /etc/skel/.profile /data/ 2>/dev/null || true
+if ! grep -q "/data/runtime/bin" /data/.bashrc 2>/dev/null; then
+  echo 'export PATH="/data/runtime/bin:/usr/local/bin:/usr/bin:/bin:$PATH"' >> /data/.bashrc
+fi
+
+# Ubah kepemilikan /data ke rx:rx (kecuali folder state tailscale yang butuh akses root)
 chown -R rx:rx /data
+chown -R root:root "$DATA_DIR/tailscale"
 
 mkdir -p /etc/sudoers.d
 echo "rx ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/rx
 chmod 0440 /etc/sudoers.d/rx
 
-# Jalankan web server lokal di port 4567 sebagai user rx
-if command -v serve >/dev/null 2>&1; then
-  su -s /bin/bash -c "serve -l 4567 /data/www >/tmp/www.log 2>&1 &" rx
+# Otomatis jalankan project Node.js di /data/app (port 4567) jika sudah ada, atau fallback ke /data/www
+if [ -f "$APP_DIR/package.json" ]; then
+  echo "[APP] Project Node.js terdeteksi di $APP_DIR! Menjalankan npm start di port 4567 sebagai rx..."
+  su -s /bin/bash -c "cd $APP_DIR && [ ! -d node_modules ] && npm install --omit=dev; PORT=4567 npm start >/tmp/app.log 2>&1 &" rx
+elif [ -f "$APP_DIR/index.js" ]; then
+  echo "[APP] File $APP_DIR/index.js terdeteksi! Menjalankan node index.js di port 4567 sebagai rx..."
+  su -s /bin/bash -c "cd $APP_DIR && PORT=4567 node index.js >/tmp/app.log 2>&1 &" rx
+elif [ -f "$APP_DIR/server.js" ]; then
+  echo "[APP] File $APP_DIR/server.js terdeteksi! Menjalankan node server.js di port 4567 sebagai rx..."
+  su -s /bin/bash -c "cd $APP_DIR && PORT=4567 node server.js >/tmp/app.log 2>&1 &" rx
 else
-  su -s /bin/bash -c "caddy file-server --root /data/www --listen 127.0.0.1:4567 >/tmp/www.log 2>&1 &" rx
+  echo "[APP] Belum ada project di $APP_DIR. Menjalankan fallback static /data/www di port 4567..."
+  su -s /bin/bash -c "PATH=/data/runtime/bin:/usr/local/bin:/usr/bin:/bin:\$PATH caddy file-server --root $WWW_DIR --listen 127.0.0.1:4567 >/tmp/app.log 2>&1 &" rx
 fi
 
 # Konfigurasi & jalankan SSH server
@@ -214,8 +208,9 @@ echo "[INFO] Public IP    : $PUBLIC_IP"
 echo "[INFO] Tailscale IP : $TS_IP"
 echo "[INFO] Hostname     : $TS_HOST"
 echo "[INFO] SSH User     : rx (HOME=/data) & root"
+echo "[INFO] Folder App   : /data/app (Port 4567 -> Caddy :7681)"
 echo "=========================================="
-echo "[READY] Semua layanan aktif (Caddy :7681 -> :4567, SSH :22, Node.js, OpenCode, Tailscale)."
+echo "[READY] Semua layanan aktif."
 
 # Pertahankan container tetap berjalan
 exec tini -s -- tail -f /dev/null

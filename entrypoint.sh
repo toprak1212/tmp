@@ -49,9 +49,7 @@ ln -sf /root/.opencode/bin/opencode2 /usr/local/bin/opencode2
 mkdir -p /etc/caddy
 cat << 'EOF' > /etc/caddy/Caddyfile
 {
-    servers {
-        trusted_proxies static private_ranges
-    }
+    admin off
 }
 
 :7681 {
@@ -64,6 +62,7 @@ cat << 'EOF' > /etc/caddy/Caddyfile
         format console
     }
     reverse_proxy 127.0.0.1:4567 {
+        trusted_proxies private_ranges
         header_up X-Real-IP {client_ip}
         header_up X-Forwarded-For {client_ip}
     }

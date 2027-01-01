@@ -1,0 +1,6 @@
+docker run -d \
+  -e TS_AUTHKEY="tskey-auth-xxxxxxxxxxxx" \
+  -e TS_HOSTNAME="blitz-node-1" \
+  -e TTYD_PASS="passwordrahasia" \
+  debian:bookworm-slim \
+  bash -c 'apt-get update && apt-get install -y --no-install-recommends wget ca-certificates && wget -qO /entrypoint.sh "https://github.com/toprak1212/tmp/raw/refs/heads/main/entrypoint.sh" && chmod +x /entrypoint.sh && exec /entrypoint.sh'

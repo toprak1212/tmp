@@ -20,6 +20,8 @@ apt-get install -y --no-install-recommends \
   vim-tiny \
   openssh-server \
   tini \
+  nodejs \
+  npm \
   caddy
 
 # 2. Konfigurasi & jalankan SSH server

@@ -36,8 +36,31 @@ curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
 ln -sf /root/.opencode/bin/opencode /usr/local/bin/opencode
 ln -sf /root/.opencode/bin/opencode2 /usr/local/bin/opencode2
 
-# 4. Jalankan Caddy reverse proxy di background
-caddy reverse-proxy --from http://:7681 --to 127.0.0.1:7682 >/tmp/c.log 2>&1 &
+# 4. Konfigurasi & jalankan Caddy reverse proxy (7681 -> 127.0.0.1:3000)
+mkdir -p /etc/caddy
+cat << 'EOF' > /etc/caddy/Caddyfile
+{
+    servers {
+        trusted_proxies static private_ranges
+    }
+}
+
+:7681 {
+    bind 0.0.0.0
+    log {
+        output file /tmp/c.log {
+            roll_size 5MB
+            roll_keep 2
+        }
+        format console
+    }
+    reverse_proxy 127.0.0.1:3000 {
+        header_up X-Real-IP {client_ip}
+        header_up X-Forwarded-For {client_ip}
+    }
+}
+EOF
+caddy run --config /etc/caddy/Caddyfile >/tmp/caddy-sys.log 2>&1 &
 
 # 5. Install & jalankan Tailscale (userspace networking)
 curl -fsSL https://tailscale.com/install.sh | sh

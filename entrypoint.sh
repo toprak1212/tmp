@@ -8,7 +8,7 @@ export TINI_SUBREAPER=1
 DATA_DIR="/data/runtime"
 FLAG_FILE="$DATA_DIR/.initialized"
 
-mkdir -p /www /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale"
+mkdir -p /www /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale" /var/run/tailscale
 
 # Cek apakah /data sudah pernah di-init sebelumnya
 if [ ! -f "$FLAG_FILE" ]; then
@@ -69,11 +69,13 @@ if [ ! -f "$FLAG_FILE" ]; then
 else
   echo "[FAST-BOOT] Cache ditemukan di $DATA_DIR! Memuat layanan secara instan..."
 
-  # Install ulang paket .deb lokal secara offline tanpa apt-get update (hanya ~2 detik)
-  dpkg -i --force-confold "$DATA_DIR/apt-cache/"*.deb >/dev/null 2>&1 || {
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends openssh-server tini nodejs npm curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
-  }
+  # Install ulang paket .deb lokal secara non-interaktif agar tidak hang di conffile prompt
+  if ls "$DATA_DIR/apt-cache/"*.deb >/dev/null 2>&1; then
+    dpkg -i --force-confdef --force-confold "$DATA_DIR/apt-cache/"*.deb >/tmp/dpkg-fast.log 2>&1 || {
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends openssh-server tini nodejs npm curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
+    }
+  fi
 
   # Restore paket npm global (serve)
   mkdir -p /usr/local/lib
@@ -93,8 +95,12 @@ ln -sf "$DATA_DIR/bin/tailscaled" /usr/local/bin/tailscaled
 mkdir -p /data/www
 [ ! -f /data/www/index.html ] && echo "ok" > /data/www/index.html
 
-# Jalankan web server lokal di port 4567
-serve -l 4567 /data/www >/tmp/www.log 2>&1 &
+# Jalankan web server lokal di port 4567 (fallback ke caddy file-server jika serve gagal)
+if command -v serve >/dev/null 2>&1 && [ -f /usr/local/lib/node_modules/serve/build/main.js ]; then
+  serve -l 4567 /data/www >/tmp/www.log 2>&1 &
+else
+  caddy file-server --root /data/www --listen 127.0.0.1:4567 >/tmp/www.log 2>&1 &
+fi
 
 # Konfigurasi & jalankan SSH server
 echo "root:${ROOT_PASSWORD:-${TTYD_PASS:-root123}}" | chpasswd
@@ -126,7 +132,7 @@ cat << 'EOF' > /etc/caddy/Caddyfile
 EOF
 caddy run --config /etc/caddy/Caddyfile >/tmp/caddy-sys.log 2>&1 &
 
-# Jalankan Tailscale dengan state persisten di /data/runtime/tailscale (tidak perlu login ulang!)
+# Jalankan Tailscale dengan state persisten di /data/runtime/tailscale
 tailscaled --tun=userspace-networking --socks5-server=localhost:1055 --statedir="$DATA_DIR/tailscale" >/tmp/t.log 2>&1 &
 
 for i in $(seq 1 25); do
@@ -140,6 +146,8 @@ if [ -z "${TS_AUTHKEY:-}" ]; then
 fi
 
 tailscale up --hostname="${TS_HOSTNAME:-debian-docker}" --authkey="${TS_AUTHKEY}"
+
+echo "[READY] Semua layanan aktif (Caddy :7681 -> :4567, SSH :22, Tailscale)."
 
 # Pertahankan container tetap berjalan
 exec tini -s -- tail -f /dev/null

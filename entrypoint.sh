@@ -32,9 +32,10 @@ if [ "$IS_FORCE" -eq 1 ] || [ ! -f "$FLAG_FILE" ]; then
   # Nonaktifkan sementara auto-clean apt bawaan Docker agar file .deb tersimpan di cache
   mv /etc/apt/apt.conf.d/docker-clean /tmp/docker-clean.bak 2>/dev/null || true
 
-  # 1. Install paket dasar (tanpa nodejs/npm apt karena kita cache binary Node.js 26 terbaru)
+  # 1. Install paket dasar (termasuk sudo, openssh-server, tini)
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends \
+    sudo \
     curl \
     wget \
     tar \
@@ -102,10 +103,10 @@ else
     dpkg -i --force-confdef --force-confold "$DATA_DIR/apt-cache/"*.deb >/tmp/dpkg-fast.log 2>&1 || true
   fi
 
-  # Fallback jika openssh-server belum terpasang
-  if ! command -v sshd >/dev/null 2>&1 || [ ! -f /etc/ssh/sshd_config ]; then
+  # Fallback jika openssh-server atau sudo belum terpasang
+  if ! command -v sshd >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1 || [ ! -f /etc/ssh/sshd_config ]; then
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends openssh-server tini curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
+    apt-get install -y -qq --no-install-recommends sudo openssh-server tini curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
   fi
 fi
 
@@ -121,17 +122,34 @@ ln -sf "$DATA_DIR/bin/tailscaled" /usr/local/bin/tailscaled
 mkdir -p /data/www
 [ ! -f /data/www/index.html ] && echo "ok" > /data/www/index.html
 
-# Jalankan web server lokal di port 4567
-if command -v serve >/dev/null 2>&1; then
-  serve -l 4567 /data/www >/tmp/www.log 2>&1 &
+# Konfigurasi user rx dengan HOME di /data & kepemilikan penuh atas /data
+USER_PASS="${TTYD_PASS:-${ROOT_PASSWORD:-root123}}"
+if ! id -u rx >/dev/null 2>&1; then
+  useradd -M -d /data -s /bin/bash -G sudo rx
 else
-  caddy file-server --root /data/www --listen 127.0.0.1:4567 >/tmp/www.log 2>&1 &
+  usermod -d /data -s /bin/bash -aG sudo rx
+fi
+echo "rx:${USER_PASS}" | chpasswd
+echo "root:${ROOT_PASSWORD:-${TTYD_PASS:-root123}}" | chpasswd
+
+# Salin skeleton .bashrc/.profile ke /data jika belum ada & ubah kepemilikan seluruh /data ke rx:rx
+cp -n /etc/skel/.bashrc /etc/skel/.profile /data/ 2>/dev/null || true
+chown -R rx:rx /data
+
+mkdir -p /etc/sudoers.d
+echo "rx ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/rx
+chmod 0440 /etc/sudoers.d/rx
+
+# Jalankan web server lokal di port 4567 sebagai user rx
+if command -v serve >/dev/null 2>&1; then
+  su -s /bin/bash -c "serve -l 4567 /data/www >/tmp/www.log 2>&1 &" rx
+else
+  su -s /bin/bash -c "caddy file-server --root /data/www --listen 127.0.0.1:4567 >/tmp/www.log 2>&1 &" rx
 fi
 
 # Konfigurasi & jalankan SSH server
 mkdir -p /etc/ssh /run/sshd
 ssh-keygen -A >/dev/null 2>&1 || true
-echo "root:${ROOT_PASSWORD:-${TTYD_PASS:-root123}}" | chpasswd
 if [ -f /etc/ssh/sshd_config ]; then
   sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
   sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
@@ -188,6 +206,7 @@ echo "=========================================="
 echo "[INFO] Public IP    : $PUBLIC_IP"
 echo "[INFO] Tailscale IP : $TS_IP"
 echo "[INFO] Hostname     : $TS_HOST"
+echo "[INFO] SSH User     : rx (HOME=/data) & root"
 echo "=========================================="
 echo "[READY] Semua layanan aktif (Caddy :7681 -> :4567, SSH :22, Node.js, OpenCode, Tailscale)."
 

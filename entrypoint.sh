@@ -102,7 +102,7 @@ else
     dpkg -i --force-confdef --force-confold "$DATA_DIR/apt-cache/"*.deb >/tmp/dpkg-fast.log 2>&1 || true
   fi
 
-  # Fallback jika openssh-server belum terpasang (misal dari cache lama sebelum .deb tersimpan)
+  # Fallback jika openssh-server belum terpasang
   if ! command -v sshd >/dev/null 2>&1 || [ ! -f /etc/ssh/sshd_config ]; then
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends openssh-server tini curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
@@ -128,7 +128,7 @@ else
   caddy file-server --root /data/www --listen 127.0.0.1:4567 >/tmp/www.log 2>&1 &
 fi
 
-# Konfigurasi & jalankan SSH server (buat sshd_config & host keys jika belum ada)
+# Konfigurasi & jalankan SSH server
 mkdir -p /etc/ssh /run/sshd
 ssh-keygen -A >/dev/null 2>&1 || true
 echo "root:${ROOT_PASSWORD:-${TTYD_PASS:-root123}}" | chpasswd
@@ -177,8 +177,18 @@ if [ -z "${TS_AUTHKEY:-}" ]; then
   exit 1
 fi
 
-tailscale up --hostname="${TS_HOSTNAME:-debian-docker}" --authkey="${TS_AUTHKEY}"
+TS_HOST="${TS_HOSTNAME:-debian-docker}"
+tailscale up --hostname="$TS_HOST" --authkey="${TS_AUTHKEY}"
 
+# Ambil & tampilkan informasi jaringan (IP Public, IP Tailscale, Hostname)
+PUBLIC_IP=$(curl -fsSL --max-time 5 'https://api.ipify.org' 2>/dev/null || echo "N/A")
+TS_IP=$(tailscale ip -4 2>/dev/null | head -n1 || echo "N/A")
+
+echo "=========================================="
+echo "[INFO] Public IP    : $PUBLIC_IP"
+echo "[INFO] Tailscale IP : $TS_IP"
+echo "[INFO] Hostname     : $TS_HOST"
+echo "=========================================="
 echo "[READY] Semua layanan aktif (Caddy :7681 -> :4567, SSH :22, Node.js, OpenCode, Tailscale)."
 
 # Pertahankan container tetap berjalan

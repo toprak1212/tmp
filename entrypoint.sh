@@ -3,6 +3,8 @@ set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 export DEBCONF_FRONTEND=noninteractive
+export DEBCONF_NONINTERACTIVE_SEEN=true
+export TERM=xterm
 export TINI_SUBREAPER=1
 
 DATA_DIR="/data/runtime"
@@ -32,9 +34,10 @@ if [ "$IS_FORCE" -eq 1 ] || [ ! -f "$FLAG_FILE" ]; then
   # Nonaktifkan sementara auto-clean apt bawaan Docker agar file .deb tersimpan di cache
   mv /etc/apt/apt.conf.d/docker-clean /tmp/docker-clean.bak 2>/dev/null || true
 
-  # 1. Install paket dasar (termasuk sudo, openssh-server, tini)
+  # 1. Install paket dasar (termasuk libterm-readline-gnu-perl agar debconf tidak error)
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends \
+    libterm-readline-gnu-perl \
     sudo \
     curl \
     wget \
@@ -106,7 +109,7 @@ else
   # Fallback jika openssh-server atau sudo belum terpasang
   if ! command -v sshd >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1 || [ ! -f /etc/ssh/sshd_config ]; then
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends sudo openssh-server tini curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
+    apt-get install -y -qq --no-install-recommends libterm-readline-gnu-perl sudo openssh-server tini curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
   fi
 fi
 
@@ -117,6 +120,10 @@ ln -sf "$DATA_DIR/bin/opencode" /usr/local/bin/opencode
 ln -sf "$DATA_DIR/bin/opencode2" /usr/local/bin/opencode2
 ln -sf "$DATA_DIR/bin/tailscale" /usr/local/bin/tailscale
 ln -sf "$DATA_DIR/bin/tailscaled" /usr/local/bin/tailscaled
+
+# Buat helper command reboot untuk merestart container dari terminal
+printf '#!/bin/sh\nkill 1 2>/dev/null || pkill -f "tail -f /dev/null"\n' > /usr/local/bin/reboot
+chmod 755 /usr/local/bin/reboot
 
 # Pastikan folder /data/www selalu tersedia
 mkdir -p /data/www

@@ -7,12 +7,19 @@ export TINI_SUBREAPER=1
 
 DATA_DIR="/data/runtime"
 FLAG_FILE="$DATA_DIR/.initialized"
-rm -rf $DATA_DIR
+FORCE_INIT="${FORCE_INIT:-0}"
+
 mkdir -p /www /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale" /var/run/tailscale
 
-# Cek apakah /data sudah pernah di-init sebelumnya
-if [ ! -f "$FLAG_FILE" ]; then
-  echo "[INIT] Boot pertama: menginstal paket & menyimpan cache ke $DATA_DIR..."
+# Cek apakah FORCE_INIT aktif (true/1/yes) atau /data belum pernah di-init
+if [[ "${FORCE_INIT,,}" =~ ^(1|true|yes)$ ]] || [ ! -f "$FLAG_FILE" ]; then
+  if [[ "${FORCE_INIT,,}" =~ ^(1|true|yes)$ ]]; then
+    echo "[MANUAL-INIT] FORCE_INIT=$FORCE_INIT terdeteksi! Membersihkan cache lama & menginstal ulang ke $DATA_DIR..."
+    rm -rf "$DATA_DIR/bin" "$DATA_DIR/apt-cache" "$DATA_DIR/npm-global" "$FLAG_FILE"
+    mkdir -p "$DATA_DIR/bin"
+  else
+    echo "[INIT] Boot pertama: menginstal paket & menyimpan cache ke $DATA_DIR..."
+  fi
 
   # 1. Install paket dasar (termasuk openssh-server, tini, nodejs, npm, & serve global)
   apt-get update -qq
@@ -69,7 +76,7 @@ if [ ! -f "$FLAG_FILE" ]; then
 else
   echo "[FAST-BOOT] Cache ditemukan di $DATA_DIR! Memuat layanan secara instan..."
 
-  # Install ulang paket .deb lokal secara non-interaktif agar tidak hang di conffile prompt
+  # Install ulang paket .deb lokal secara non-interaktif
   if ls "$DATA_DIR/apt-cache/"*.deb >/dev/null 2>&1; then
     dpkg -i --force-confdef --force-confold "$DATA_DIR/apt-cache/"*.deb >/tmp/dpkg-fast.log 2>&1 || {
       apt-get update -qq

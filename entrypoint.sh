@@ -5,10 +5,104 @@ export DEBIAN_FRONTEND=noninteractive
 export DEBCONF_FRONTEND=noninteractive
 export TINI_SUBREAPER=1
 
-# 1. Buat folder /www & langsung nyalakan Caddy dulu (agar health check platform langsung lolos)
-mkdir -p /www /etc/caddy /run/sshd
-echo "ok" > /www/index.html
+DATA_DIR="/data/runtime"
+FLAG_FILE="$DATA_DIR/.initialized"
 
+mkdir -p /www /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale"
+
+# Cek apakah /data sudah pernah di-init sebelumnya
+if [ ! -f "$FLAG_FILE" ]; then
+  echo "[INIT] Boot pertama: menginstal paket & menyimpan cache ke $DATA_DIR..."
+
+  # 1. Install paket dasar (termasuk openssh-server, tini, nodejs, npm, & serve global)
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends \
+    curl \
+    wget \
+    tar \
+    unzip \
+    ca-certificates \
+    iproute2 \
+    iputils-ping \
+    net-tools \
+    dnsutils \
+    procps \
+    vim-tiny \
+    openssh-server \
+    tini \
+    nodejs \
+    npm
+
+  npm install -g serve
+
+  # 2. Download binary statis Caddy & simpan ke /data
+  ARCH=$(uname -m)
+  [ "$ARCH" = "x86_64" ] && C_ARCH="amd64" || C_ARCH="arm64"
+  curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=${C_ARCH}" -o "$DATA_DIR/bin/caddy"
+  chmod 755 "$DATA_DIR/bin/caddy"
+
+  # 3. Install OpenCode v2 & simpan binary ke /data
+  curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+  cp /root/.opencode/bin/opencode "$DATA_DIR/bin/opencode"
+  cp /root/.opencode/bin/opencode2 "$DATA_DIR/bin/opencode2"
+  chmod 755 "$DATA_DIR/bin/opencode" "$DATA_DIR/bin/opencode2"
+
+  # 4. Install Tailscale & simpan binary-nya ke /data
+  curl -fsSL https://tailscale.com/install.sh | sh
+  cp /usr/bin/tailscale "$DATA_DIR/bin/tailscale"
+  cp /usr/sbin/tailscaled "$DATA_DIR/bin/tailscaled"
+  chmod 755 "$DATA_DIR/bin/tailscale" "$DATA_DIR/bin/tailscaled"
+
+  # 5. Backup file .deb cache apt & paket npm global ke /data untuk boot instan berikutnya
+  mkdir -p "$DATA_DIR/apt-cache" "$DATA_DIR/npm-global"
+  cp -a /var/cache/apt/archives/*.deb "$DATA_DIR/apt-cache/" 2>/dev/null || true
+  cp -a /usr/local/lib/node_modules "$DATA_DIR/npm-global/" 2>/dev/null || true
+
+  # Buat halaman default /data/www jika belum ada
+  if [ ! -d "/data/www" ]; then
+    mkdir -p /data/www
+    echo "ok" > /data/www/index.html
+  fi
+
+  touch "$FLAG_FILE"
+  echo "[INIT] Selesai! Cache tersimpan permanen di $DATA_DIR."
+else
+  echo "[FAST-BOOT] Cache ditemukan di $DATA_DIR! Memuat layanan secara instan..."
+
+  # Install ulang paket .deb lokal secara offline tanpa apt-get update (hanya ~2 detik)
+  dpkg -i --force-confold "$DATA_DIR/apt-cache/"*.deb >/dev/null 2>&1 || {
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends openssh-server tini nodejs npm curl ca-certificates vim-tiny iproute2 iputils-ping net-tools dnsutils procps
+  }
+
+  # Restore paket npm global (serve)
+  mkdir -p /usr/local/lib
+  cp -a "$DATA_DIR/npm-global/node_modules" /usr/local/lib/ 2>/dev/null || true
+  ln -sf /usr/local/lib/node_modules/serve/build/main.js /usr/local/bin/serve 2>/dev/null || true
+  chmod +x /usr/local/bin/serve 2>/dev/null || true
+fi
+
+# Link semua binary mandiri dari /data/runtime/bin ke /usr/local/bin
+ln -sf "$DATA_DIR/bin/caddy" /usr/local/bin/caddy
+ln -sf "$DATA_DIR/bin/opencode" /usr/local/bin/opencode
+ln -sf "$DATA_DIR/bin/opencode2" /usr/local/bin/opencode2
+ln -sf "$DATA_DIR/bin/tailscale" /usr/local/bin/tailscale
+ln -sf "$DATA_DIR/bin/tailscaled" /usr/local/bin/tailscaled
+
+# Pastikan folder /data/www selalu tersedia
+mkdir -p /data/www
+[ ! -f /data/www/index.html ] && echo "ok" > /data/www/index.html
+
+# Jalankan web server lokal di port 4567
+serve -l 4567 /data/www >/tmp/www.log 2>&1 &
+
+# Konfigurasi & jalankan SSH server
+echo "root:${ROOT_PASSWORD:-${TTYD_PASS:-root123}}" | chpasswd
+sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+/usr/sbin/sshd
+
+# Konfigurasi & jalankan Caddy reverse proxy (7681 -> 127.0.0.1:4567)
 cat << 'EOF' > /etc/caddy/Caddyfile
 {
     admin off
@@ -30,66 +124,22 @@ cat << 'EOF' > /etc/caddy/Caddyfile
     }
 }
 EOF
-
-# 2. Update & install paket inti dalam 1x apt-get (termasuk nodejs/npm agar tidak perlu apt-get update 3 kali)
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends \
-  curl \
-  wget \
-  tar \
-  unzip \
-  ca-certificates \
-  iproute2 \
-  iputils-ping \
-  net-tools \
-  dnsutils \
-  procps \
-  vim-tiny \
-  openssh-server \
-  tini \
-  caddy \
-  nodejs \
-  npm
-
-# 3. Nyalakan Caddy & SSH secepat mungkin
 caddy run --config /etc/caddy/Caddyfile >/tmp/caddy-sys.log 2>&1 &
 
-echo "root:${ROOT_PASSWORD:-${TTYD_PASS:-root123}}" | chpasswd
-sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
-sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
-/usr/sbin/sshd
+# Jalankan Tailscale dengan state persisten di /data/runtime/tailscale (tidak perlu login ulang!)
+tailscaled --tun=userspace-networking --socks5-server=localhost:1055 --statedir="$DATA_DIR/tailscale" >/tmp/t.log 2>&1 &
 
-# 4. Jalankan install OpenCode, download Tailscale static binary, & install 'serve' secara PARALEL
-(
-  curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
-  ln -sf /root/.opencode/bin/opencode /usr/local/bin/opencode
-  ln -sf /root/.opencode/bin/opencode2 /usr/local/bin/opencode2
-) >/tmp/opencode-install.log 2>&1 &
+for i in $(seq 1 25); do
+  [ -S /var/run/tailscale/tailscaled.sock ] && break
+  sleep 0.2
+done
 
-(
-  npm install -g serve
-  serve -l 4567 /www >/tmp/www.log 2>&1 &
-) >/tmp/serve-install.log 2>&1 &
+if [ -z "${TS_AUTHKEY:-}" ]; then
+  echo "ERROR: Variabel TS_AUTHKEY belum diset!" >&2
+  exit 1
+fi
 
-(
-  ARCH=$(uname -m)
-  [ "$ARCH" = "x86_64" ] && TS_ARCH="amd64" || TS_ARCH="arm64"
-  TS_VER=$(curl -fsSL "https://pkgs.tailscale.com/stable/?mode=json" | grep -o '"TarballsVersion":"[^"]*"' | head -n1 | cut -d'"' -f4)
-  curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${TS_VER}_${TS_ARCH}.tgz" | tar -xz -C /tmp
-  mv /tmp/tailscale_${TS_VER}_${TS_ARCH}/tailscale /usr/local/bin/
-  mv /tmp/tailscale_${TS_VER}_${TS_ARCH}/tailscaled /usr/local/bin/
-  rm -rf /tmp/tailscale_${TS_VER}_${TS_ARCH}
+tailscale up --hostname="${TS_HOSTNAME:-debian-docker}" --authkey="${TS_AUTHKEY}"
 
-  tailscaled --tun=userspace-networking --socks5-server=localhost:1055 >/tmp/t.log 2>&1 &
-  for i in $(seq 1 20); do
-    [ -S /var/run/tailscale/tailscaled.sock ] && break
-    sleep 0.2
-  done
-
-  if [ -n "${TS_AUTHKEY:-}" ]; then
-    tailscale up --hostname="${TS_HOSTNAME:-debian-docker}" --authkey="${TS_AUTHKEY}"
-  fi
-) >/tmp/ts-install.log 2>&1 &
-
-# 5. Pertahankan container tetap berjalan
+# Pertahankan container tetap berjalan
 exec tini -s -- tail -f /dev/null

@@ -7,7 +7,7 @@ export TINI_SUBREAPER=1
 
 DATA_DIR="/data/runtime"
 FLAG_FILE="$DATA_DIR/.initialized"
-
+rm -rf $DATA_DIR
 mkdir -p /www /etc/caddy /run/sshd "$DATA_DIR/bin" "$DATA_DIR/tailscale" /var/run/tailscale
 
 # Cek apakah /data sudah pernah di-init sebelumnya
